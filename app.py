@@ -296,11 +296,11 @@ def retention_actions(customer, score):
 
 # APPLICATION NAVIGATION
 
-individual_tab, insights_tab = st.tabs([
+individual_tab, batch_tab, insights_tab = st.tabs([
     "Individual Prediction",
+    "Batch Prediction",
     "Model Insights"
 ])
-
 with individual_tab:
 
     left, right = st.columns([1.2, 1])
@@ -490,6 +490,395 @@ with individual_tab:
             "Risk thresholds are illustrative. "
             "Recommendations are rule-based, not causal."
         )
+
+# BATCH CUSTOMER PREDICTION
+
+with batch_tab:
+
+    st.header("Bulk Customer Risk Analysis")
+
+    st.write(
+        "Upload a customer dataset to identify "
+        "at-risk customers and prioritise retention."
+    )
+
+    st.info(
+        "Use fictional or anonymised customer data only."
+    )
+
+    features = metadata["features"]
+
+    # Downloadable sample dataset
+
+    sample_data = pd.DataFrame([
+        {"customerID": "DEMO-001", **high_risk},
+        {"customerID": "DEMO-002", **low_risk}
+    ])
+
+    st.download_button(
+        "Download Sample Customer CSV",
+        data=sample_data.to_csv(index=False),
+        file_name="sample_customers.csv",
+        mime="text/csv"
+    )
+
+    uploaded_file = st.file_uploader(
+        "Upload Customer Dataset",
+        type=["csv"],
+        key="batch_upload"
+    )
+
+    if uploaded_file is not None:
+
+        try:
+
+            batch_data = pd.read_csv(
+                uploaded_file,
+                dtype={"customerID": str}
+            )
+
+            st.subheader("Dataset Preview")
+
+            st.dataframe(
+                batch_data.head(10),
+                use_container_width=True
+            )
+
+            st.write(
+                f"Customer records uploaded: "
+                f"{len(batch_data):,}"
+            )
+
+            missing_columns = [
+                feature for feature in features
+                if feature not in batch_data.columns
+            ]
+
+            if missing_columns:
+
+                st.error(
+                    "Missing required columns: "
+                    + ", ".join(missing_columns)
+                )
+
+            elif batch_data.empty:
+
+                st.error("The uploaded dataset is empty.")
+
+            elif len(batch_data) > 50000:
+
+                st.error(
+                    "Please upload a maximum of "
+                    "50,000 customer records."
+                )
+
+            else:
+
+                if st.button(
+                    "Analyse All Customers",
+                    key="run_batch",
+                    use_container_width=True
+                ):
+
+                    with st.spinner(
+                        "Analysing customer churn risk..."
+                    ):
+
+                        clean_data = batch_data[
+                            features
+                        ].copy()
+
+                        invalid = pd.Series(
+                            False,
+                            index=clean_data.index
+                        )
+
+                        for feature in features:
+
+                            settings = config[feature]
+
+                            if feature == "SeniorCitizen":
+
+                                clean_data[feature] = (
+                                    pd.to_numeric(
+                                        clean_data[feature],
+                                        errors="coerce"
+                                    )
+                                )
+
+                                invalid |= (
+                                    ~clean_data[feature]
+                                    .isin([0, 1])
+                                )
+
+                            elif settings["type"] == "categorical":
+
+                                clean_data[feature] = (
+                                    clean_data[feature]
+                                    .astype("string")
+                                    .str.strip()
+                                )
+
+                                invalid |= (
+                                    ~clean_data[feature]
+                                    .isin(settings["options"])
+                                )
+
+                            else:
+
+                                clean_data[feature] = (
+                                    pd.to_numeric(
+                                        clean_data[feature],
+                                        errors="coerce"
+                                    )
+                                )
+
+                                invalid |= (
+                                    clean_data[feature].isna()
+                                    | (
+                                        clean_data[feature]
+                                        < settings["min"]
+                                    )
+                                    | (
+                                        clean_data[feature]
+                                        > settings["max"]
+                                    )
+                                )
+
+                                if feature == "tenure":
+                                    invalid |= (
+                                        clean_data[feature] % 1
+                                        != 0
+                                    )
+
+                        invalid |= clean_data.isna().any(
+                            axis=1
+                        )
+
+                        valid_data = clean_data.loc[
+                            ~invalid
+                        ].copy()
+
+                        for index, row in valid_data.iterrows():
+
+                            if validate_customer(
+                                row.to_dict()
+                            ):
+                                invalid.loc[index] = True
+
+                        valid_data = clean_data.loc[
+                            ~invalid
+                        ].copy()
+
+                        if invalid.any():
+
+                            st.warning(
+                                f"{int(invalid.sum()):,} "
+                                "invalid records were excluded."
+                            )
+
+                            st.dataframe(
+                                batch_data.loc[invalid],
+                                use_container_width=True
+                            )
+
+                        if valid_data.empty:
+
+                            st.error(
+                                "No valid customer records "
+                                "are available for prediction."
+                            )
+
+                        else:
+
+                            valid_data["SeniorCitizen"] = (
+                                valid_data["SeniorCitizen"]
+                                .astype(int)
+                            )
+
+                            valid_data["tenure"] = (
+                                valid_data["tenure"]
+                                .astype(int)
+                            )
+
+                            positive_index = list(
+                                model.classes_
+                            ).index(1)
+
+                            scores = model.predict_proba(
+                                valid_data[features]
+                            )[:, positive_index]
+
+                            results = batch_data.loc[
+                                valid_data.index
+                            ].copy()
+
+                            results["Churn_Risk_Score"] = (
+                                scores * 100
+                            )
+
+                            results["Risk_Category"] = [
+                                "High" if score >= 0.70
+                                else "Moderate" if score >= 0.50
+                                else "Low"
+                                for score in scores
+                            ]
+
+                            results["Retention_Recommendations"] = [
+                                "; ".join(
+                                    retention_actions(
+                                        row.to_dict(),
+                                        score
+                                    )
+                                )
+                                for (_, row), score in zip(
+                                    valid_data.iterrows(),
+                                    scores
+                                )
+                            ]
+
+                            results = results.sort_values(
+                                "Churn_Risk_Score",
+                                ascending=False
+                            )
+
+                            results["Churn_Risk_Score"] = (
+                                results["Churn_Risk_Score"]
+                                .round(2)
+                            )
+
+                            st.session_state["batch_results"] = (
+                                results
+                            )
+
+                            st.session_state["batch_source"] = (
+                                uploaded_file.getvalue()
+                            )
+
+                results = st.session_state.get(
+                    "batch_results"
+                )
+
+                same_file = (
+                    st.session_state.get("batch_source")
+                    == uploaded_file.getvalue()
+                )
+
+                if results is not None and same_file:
+
+                    st.success(
+                        "Customer risk analysis completed."
+                    )
+
+                    high_count = int(
+                        (results["Risk_Category"] == "High").sum()
+                    )
+
+                    moderate_count = int(
+                        (results["Risk_Category"] == "Moderate").sum()
+                    )
+
+                    low_count = int(
+                        (results["Risk_Category"] == "Low").sum()
+                    )
+
+                    c1, c2, c3, c4 = st.columns(4)
+
+                    c1.metric(
+                        "Customers Analysed",
+                        f"{len(results):,}"
+                    )
+
+                    c2.metric("High Risk", high_count)
+                    c3.metric("Moderate Risk", moderate_count)
+                    c4.metric("Low Risk", low_count)
+
+                    st.subheader(
+                        "Customer Risk Distribution"
+                    )
+
+                    distribution = pd.DataFrame({
+                        "Risk Category": [
+                            "High", "Moderate", "Low"
+                        ],
+                        "Customers": [
+                            high_count,
+                            moderate_count,
+                            low_count
+                        ]
+                    }).set_index("Risk Category")
+
+                    st.bar_chart(
+                        distribution,
+                        color="#14858D"
+                    )
+
+                    st.subheader(
+                        "Prioritised Customer Retention List"
+                    )
+
+                    selected_risk = st.selectbox(
+                        "Filter by Risk Category",
+                        ["All", "High", "Moderate", "Low"]
+                    )
+
+                    if selected_risk == "All":
+
+                        filtered = results
+
+                    else:
+
+                        filtered = results[
+                            results["Risk_Category"]
+                            == selected_risk
+                        ]
+
+                    display_columns = [
+                        "customerID",
+                        "Churn_Risk_Score",
+                        "Risk_Category",
+                        "Contract",
+                        "MonthlyCharges",
+                        "Retention_Recommendations"
+                    ]
+
+                    display_columns = [
+                        column for column in display_columns
+                        if column in filtered.columns
+                    ]
+
+                    st.dataframe(
+                        filtered[display_columns],
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    st.download_button(
+                        "Download Full Retention Report",
+                        data=results.to_csv(index=False),
+                        file_name="customer_retention_report.csv",
+                        mime="text/csv",
+                        use_container_width=True
+                    )
+
+                    st.caption(
+                        "Scores are not calibrated probabilities. "
+                        "Risk thresholds are illustrative and "
+                        "recommendations are rule-based."
+                    )
+
+        except Exception as error:
+
+            st.error(
+                "Unable to process the uploaded dataset. "
+                "Check the CSV format and customer values."
+            )
+
+            st.caption(
+                f"Error type: {type(error).__name__}"
+            )
+
+
 
 with insights_tab:
 
