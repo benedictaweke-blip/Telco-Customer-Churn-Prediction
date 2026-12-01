@@ -27,147 +27,532 @@ with open(BASE / "input_config.json") as f:
 with open(BASE / "model_config.json") as f:
     metadata = json.load(f)
 
-st.title("📊 Telco Customer Intelligence")
-st.subheader("Customer Churn Prediction & Retention")
+# PROFESSIONAL STYLING
 
-st.write(
-    "Assess customer churn risk using a trained "
-    "Balanced Logistic Regression model."
-)
+st.markdown("""
+<style>
+.block-container {
+    max-width: 1450px;
+    padding-top: 2rem;
+}
+.hero {
+    background: linear-gradient(120deg, #142D4E, #14858D);
+    padding: 30px;
+    border-radius: 14px;
+    color: white;
+    margin-bottom: 24px;
+}
+.hero h1 {
+    color: white;
+    font-size: 32px;
+    margin: 0;
+}
+.hero p {
+    color: #E2E8F0;
+    margin-bottom: 0;
+}
+.stButton > button,
+.stFormSubmitButton > button {
+    background-color: #14858D;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    font-weight: 600;
+}
+.stButton > button:hover,
+.stFormSubmitButton > button:hover {
+    background-color: #106B72;
+    color: white;
+}
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown("""
+<div class="hero">
+    <p>TELCO INTELLIGENCE | CUSTOMER ANALYTICS</p>
+    <h1>Customer Retention Intelligence</h1>
+    <p>Predict risk. Prioritise customers. Improve retention.</p>
+</div>
+""", unsafe_allow_html=True)
+
+# KEY PERFORMANCE INDICATORS
+
+k1, k2, k3, k4 = st.columns(4)
+
+k1.metric("Dataset Records", "7,043")
+k2.metric("Historical Churn", "26.54%")
+k3.metric("Historical Churned Customers", "1,869")
+k4.metric("Model Features", len(metadata["features"]))
 
 st.divider()
 
-left, right = st.columns([1.2, 1])
+# DEMO CUSTOMER PROFILES
 
-customer = {}
+high_risk = {
+    "gender": "Female",
+    "SeniorCitizen": 0,
+    "Partner": "No",
+    "Dependents": "No",
+    "tenure": 3,
+    "PhoneService": "Yes",
+    "MultipleLines": "No",
+    "InternetService": "Fiber optic",
+    "OnlineSecurity": "No",
+    "OnlineBackup": "No",
+    "DeviceProtection": "No",
+    "TechSupport": "No",
+    "StreamingTV": "Yes",
+    "StreamingMovies": "Yes",
+    "Contract": "Month-to-month",
+    "PaperlessBilling": "Yes",
+    "PaymentMethod": "Electronic check",
+    "MonthlyCharges": 95.0,
+    "TotalCharges": 285.0
+}
 
-with left:
-    st.header("Customer Profile")
+low_risk = {
+    "gender": "Female",
+    "SeniorCitizen": 0,
+    "Partner": "Yes",
+    "Dependents": "Yes",
+    "tenure": 60,
+    "PhoneService": "Yes",
+    "MultipleLines": "No",
+    "InternetService": "DSL",
+    "OnlineSecurity": "Yes",
+    "OnlineBackup": "Yes",
+    "DeviceProtection": "Yes",
+    "TechSupport": "Yes",
+    "StreamingTV": "No",
+    "StreamingMovies": "No",
+    "Contract": "Two year",
+    "PaperlessBilling": "No",
+    "PaymentMethod": "Bank transfer (automatic)",
+    "MonthlyCharges": 65.0,
+    "TotalCharges": 3900.0
+}
 
-    with st.form("customer_form"):
+def load_profile(profile):
+    for feature in metadata["features"]:
+        if feature in profile:
+            st.session_state[feature] = profile[feature]
 
-        for feature in metadata["features"]:
+    st.session_state.pop("prediction", None)
 
-            settings = config[feature]
+# READABLE FIELD LABELS
 
-            if feature == "SeniorCitizen":
-                customer[feature] = st.selectbox(
-                    "Senior Citizen",
-                    [0, 1],
-                    format_func=lambda x: "Yes" if x else "No"
-                )
+labels = {
+    "gender": "Gender",
+    "SeniorCitizen": "Senior Citizen",
+    "Partner": "Has a Partner",
+    "Dependents": "Has Dependents",
+    "tenure": "Customer Tenure (Months)",
+    "PhoneService": "Phone Service",
+    "MultipleLines": "Multiple Phone Lines",
+    "InternetService": "Internet Service",
+    "OnlineSecurity": "Online Security",
+    "OnlineBackup": "Online Backup",
+    "DeviceProtection": "Device Protection",
+    "TechSupport": "Technical Support",
+    "StreamingTV": "Streaming TV",
+    "StreamingMovies": "Streaming Movies",
+    "Contract": "Contract Type",
+    "PaperlessBilling": "Paperless Billing",
+    "PaymentMethod": "Payment Method",
+    "MonthlyCharges": "Monthly Charges",
+    "TotalCharges": "Total Charges"
+}
 
-            elif settings["type"] == "categorical":
-                customer[feature] = st.selectbox(
-                    feature,
-                    settings["options"]
-                )
+def customer_input(feature):
+    settings = config[feature]
+    label = labels.get(feature, feature)
 
-            elif feature == "tenure":
-                customer[feature] = st.number_input(
-                    "Tenure (Months)",
-                    min_value=int(settings["min"]),
-                    max_value=int(settings["max"]),
-                    value=int(settings["default"])
-                )
-
-            else:
-                customer[feature] = st.number_input(
-                    feature,
-                    min_value=settings["min"],
-                    max_value=settings["max"],
-                    value=settings["default"],
-                    step=0.01
-                )
-
-        submitted = st.form_submit_button(
-            "Predict Customer Churn",
-            use_container_width=True
+    if feature == "SeniorCitizen":
+        return st.selectbox(
+            label,
+            [0, 1],
+            format_func=lambda x: "Yes" if x else "No",
+            key=feature
         )
 
-with right:
-    st.header("Prediction Results")
-
-    if submitted:
-
-        customer_df = pd.DataFrame(
-            [customer],
-            columns=metadata["features"]
+    if settings["type"] == "categorical":
+        return st.selectbox(
+            label,
+            settings["options"],
+            key=feature
         )
 
-        score = float(
-            model.predict_proba(customer_df)[0, 1]
+    if feature == "tenure":
+        return st.number_input(
+            label,
+            min_value=int(settings["min"]),
+            max_value=int(settings["max"]),
+            value=int(settings["default"]),
+            step=1,
+            key=feature
         )
 
-        st.metric("Churn Risk Score", f"{score:.1%}")
-        st.progress(score)
+    return st.number_input(
+        label,
+        min_value=float(settings["min"]),
+        max_value=float(settings["max"]),
+        value=float(settings["default"]),
+        step=0.01,
+        key=feature
+    )
 
-        if score >= 0.70:
-            st.error("HIGH CHURN RISK")
+# INPUT VALIDATION
 
-        elif score >= 0.50:
-            st.warning("MODERATE CHURN RISK")
+def validate_customer(customer):
+    errors = []
 
-        else:
-            st.success("LOW CHURN RISK")
+    phone = customer.get("PhoneService")
+    lines = customer.get("MultipleLines")
 
-        st.subheader("Retention Recommendations")
+    if phone == "No" and lines != "No phone service":
+        errors.append(
+            "Select 'No phone service' for Multiple Phone Lines."
+        )
 
-        if score >= 0.50:
+    if phone == "Yes" and lines == "No phone service":
+        errors.append(
+            "Multiple Phone Lines must be Yes or No."
+        )
 
-            st.write("• Initiate proactive customer contact.")
+    internet_features = [
+        "OnlineSecurity",
+        "OnlineBackup",
+        "DeviceProtection",
+        "TechSupport",
+        "StreamingTV",
+        "StreamingMovies"
+    ]
 
-            if customer.get("Contract") == "Month-to-month":
-                st.write(
-                    "• Explore longer-term contract incentives."
+    for feature in internet_features:
+        value = customer.get(feature)
+
+        if customer.get("InternetService") == "No":
+            if value != "No internet service":
+                errors.append(
+                    f"{labels[feature]} must be "
+                    "'No internet service'."
                 )
+        elif value == "No internet service":
+            errors.append(
+                f"{labels[feature]} must be Yes or No."
+            )
 
-            if customer.get("tenure", 0) <= 12:
-                st.write(
-                    "• Strengthen early customer engagement."
-                )
+    if customer.get("tenure") == 0:
+        if customer.get("TotalCharges", 0) > 0:
+            errors.append(
+                "A customer with zero tenure should "
+                "have zero total charges."
+            )
 
-            if customer.get("InternetService") == "Fiber optic":
-                st.write(
-                    "• Review service quality and satisfaction."
-                )
+    return errors
 
-            if customer.get("MonthlyCharges", 0) >= 60:
-                st.write(
-                    "• Review pricing and available packages."
-                )
+# RETENTION RECOMMENDATIONS
 
-        else:
-            st.write(
-                "Maintain customer engagement and "
-                "monitor satisfaction."
+def retention_actions(customer, score):
+    actions = []
+
+    if score >= 0.50:
+        actions.append(
+            "Initiate proactive customer outreach."
+        )
+
+        if customer.get("Contract") == "Month-to-month":
+            actions.append(
+                "Explore longer-term contract incentives."
+            )
+
+        if customer.get("tenure", 0) <= 12:
+            actions.append(
+                "Strengthen early customer engagement."
+            )
+
+        if customer.get("InternetService") == "Fiber optic":
+            actions.append(
+                "Review service quality and satisfaction."
+            )
+
+        if customer.get("MonthlyCharges", 0) >= 60:
+            actions.append(
+                "Review pricing and available packages."
+            )
+
+        if customer.get("TechSupport") == "No":
+            actions.append(
+                "Explore additional technical support."
             )
 
     else:
-        st.info(
-            "Complete the customer profile and "
-            "click Predict Customer Churn."
+        actions.append(
+            "Maintain customer engagement and "
+            "monitor satisfaction."
         )
 
-    st.divider()
+    return actions
 
-    st.subheader("About the Model")
+# APPLICATION NAVIGATION
 
-    st.write("Algorithm: Balanced Logistic Regression")
-    st.write("Dataset: IBM Telco Customer Churn")
-    st.write("Total customer records: 7,043")
-    st.write("Historical churn rate: 26.54%")
+individual_tab, insights_tab = st.tabs([
+    "Individual Prediction",
+    "Model Insights"
+])
 
-    st.caption(
-        "The risk score is not a calibrated probability. "
-        "Risk categories are illustrative thresholds. "
-        "Retention recommendations are rule-based and "
-        "do not establish causal relationships."
+with individual_tab:
+
+    left, right = st.columns([1.2, 1])
+
+    with left:
+
+        st.subheader("Customer Profile")
+
+        st.caption(
+            "Enter customer information or load "
+            "a sample profile to explore the model."
+        )
+
+        b1, b2 = st.columns(2)
+
+        b1.button(
+            "Load High-Risk Profile",
+            on_click=load_profile,
+            args=(high_risk,),
+            use_container_width=True
+        )
+
+        b2.button(
+            "Load Low-Risk Profile",
+            on_click=load_profile,
+            args=(low_risk,),
+            use_container_width=True
+        )
+
+        customer = {}
+
+        with st.form("customer_form"):
+
+            groups = {
+                "Customer Demographics": [
+                    "gender", "SeniorCitizen",
+                    "Partner", "Dependents", "tenure"
+                ],
+                "Services and Subscriptions": [
+                    "PhoneService", "MultipleLines",
+                    "InternetService", "OnlineSecurity",
+                    "OnlineBackup", "DeviceProtection",
+                    "TechSupport", "StreamingTV",
+                    "StreamingMovies"
+                ],
+                "Contract and Billing": [
+                    "Contract", "PaperlessBilling",
+                    "PaymentMethod", "MonthlyCharges",
+                    "TotalCharges"
+                ]
+            }
+
+            for group, features in groups.items():
+
+                with st.expander(group, expanded=True):
+
+                    columns = st.columns(2)
+
+                    for i, feature in enumerate(features):
+
+                        with columns[i % 2]:
+                            customer[feature] = customer_input(
+                                feature
+                            )
+
+            submitted = st.form_submit_button(
+                "Analyse Customer",
+                use_container_width=True
+            )
+
+        if submitted:
+
+            errors = validate_customer(customer)
+
+            if errors:
+
+                st.session_state.pop("prediction", None)
+
+                for error in errors:
+                    st.error(error)
+
+            else:
+
+                customer_df = pd.DataFrame(
+                    [customer],
+                    columns=metadata["features"]
+                )
+
+                positive_index = list(model.classes_).index(1)
+
+                score = float(
+                    model.predict_proba(customer_df)[
+                        0, positive_index
+                    ]
+                )
+
+                st.session_state["prediction"] = {
+                    "score": score,
+                    "customer": customer.copy()
+                }
+
+    with right:
+
+        st.subheader("Customer Risk Assessment")
+
+        result = st.session_state.get("prediction")
+
+        if result:
+
+            score = result["score"]
+            analysed_customer = result["customer"]
+
+            if score >= 0.70:
+                risk = "HIGH RISK"
+                colour = "#E76F51"
+
+            elif score >= 0.50:
+                risk = "MODERATE RISK"
+                colour = "#D4A017"
+
+            else:
+                risk = "LOW RISK"
+                colour = "#14858D"
+
+            st.markdown(f"""
+            <div style="
+                text-align:center;
+                padding:25px;
+                border:2px solid {colour};
+                border-radius:14px;
+                margin-bottom:20px;
+            ">
+                <p>CHURN RISK SCORE</p>
+                <h1 style="
+                    color:{colour};
+                    font-size:64px;
+                    margin:0;
+                ">{score:.1%}</h1>
+                <h3 style="color:{colour};">
+                    {risk}
+                </h3>
+                <div style="
+                    background:#DDE3EA;
+                    border-radius:10px;
+                    height:14px;
+                    overflow:hidden;
+                ">
+                    <div style="
+                        width:{score * 100}%;
+                        background:{colour};
+                        height:14px;
+                    "></div>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+            st.caption(
+                "Results reflect the last submitted profile."
+            )
+
+            st.subheader("Recommended Retention Actions")
+
+            for action in retention_actions(
+                analysed_customer, score
+            ):
+                st.write("• " + action)
+
+        else:
+
+            st.info(
+                "Load a demo profile or enter customer "
+                "information, then click Analyse Customer."
+            )
+
+        st.divider()
+
+        st.subheader("Decision Support")
+
+        st.write(
+            "This application helps retention teams "
+            "identify customers for further review "
+            "and prioritise engagement."
+        )
+
+        st.caption(
+            "Risk scores are not calibrated probabilities. "
+            "Risk thresholds are illustrative. "
+            "Recommendations are rule-based, not causal."
+        )
+
+with insights_tab:
+
+    st.header("Model Overview")
+
+    st.write(
+        "The application uses a class-weighted "
+        "Logistic Regression model trained on "
+        "the IBM Telco Customer Churn dataset."
+    )
+
+    m1, m2, m3 = st.columns(3)
+
+    m1.metric("Training Records", "5,634")
+    m2.metric("Test Records", "1,409")
+    m3.metric("Train/Test Split", "80/20")
+
+    st.subheader("Model Selection")
+
+    st.write(
+        "Logistic Regression, Random Forest and "
+        "Balanced Logistic Regression were compared "
+        "during model development."
+    )
+
+    st.write(
+        "Balanced Logistic Regression was selected "
+        "to prioritise the identification of "
+        "potentially churning customers."
+    )
+
+    st.subheader("Historical Churn by Contract")
+
+    contract_data = pd.DataFrame({
+        "Contract": [
+            "Month-to-month",
+            "One year",
+            "Two year"
+        ],
+        "Churn rate (%)": [
+            42.71, 11.27, 2.83
+        ]
+    }).set_index("Contract")
+
+    st.bar_chart(
+        contract_data,
+        color="#14858D"
+    )
+
+    st.subheader("Model Limitations")
+
+    st.write(
+        "• Trained on a historical telecom dataset.\n\n"
+        "• Performance may differ on new customer populations.\n\n"
+        "• Class-weighted scores are not calibrated probabilities.\n\n"
+        "• Retention actions require business validation.\n\n"
+        "• Demographic features require fairness review "
+        "before real-world use."
     )
 
 st.divider()
 
 st.caption(
-    "Customer Churn Prediction | Python | "
-    "Scikit-learn | Streamlit | Data Analytics Portfolio"
+    "Telco Customer Intelligence V2 | "
+    "Python • Scikit-learn • Streamlit • Predictive Analytics"
 )
